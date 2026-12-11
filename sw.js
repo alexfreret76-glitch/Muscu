@@ -1,7 +1,7 @@
 // Garde l'application sur le téléphone ; se met à jour quand le réseau est là.
-const CACHE="muscu-7a048496";
+const CACHE="muscu-99b1fd69";
 const FILES=["./","index.html","manifest.webmanifest","icone.png"];
-self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)));self.skipWaiting()});
+self.addEventListener("install",e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:"reload"})))));self.skipWaiting()});
 self.addEventListener("activate",e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith("muscu-")&&n!==CACHE).map(n=>caches.delete(n)))).then(()=>self.clients.claim()))});
 self.addEventListener("fetch",e=>{
   if(e.request.method!=="GET"||new URL(e.request.url).origin!==location.origin)return;

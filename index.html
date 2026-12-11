@@ -61,6 +61,9 @@ label input,label select,label textarea{margin-top:3px;color:var(--ink)}
 .seg{display:flex;background:var(--field);border-radius:10px;padding:3px;gap:3px}
 .seg button{flex:1;min-height:36px;padding:2px 6px;background:none;color:var(--mute);border-radius:8px}
 .seg button[aria-pressed="true"]{background:var(--blue);color:var(--on-blue)}
+.planline{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,1fr) 44px;gap:8px;align-items:end;margin-top:6px}
+.planline button{padding:0}
+button:disabled{opacity:.4}
 .drop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:8px;align-items:end}
 .marks{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
 .marks button{padding:0;min-height:40px;font:700 17px var(--disp)}
@@ -145,13 +148,25 @@ function viewList(){
     const last=sessions().find(s=>s.tplId===t.id);
     return`<div class="card"><h2>${esc(t.name)}</h2><p class="mute">${t.ex.length} exercice${t.ex.length>1?"s":""} · ${last?"dernière fois le "+day(last.date):"jamais faite"}</p><p class="mute">${t.ex.map(e=>esc(e.name)).join(", ")}</p><div class="row" style="margin-top:10px"><button class="primary grow" data-a="start" data-id="${t.id}">Lancer</button><button data-a="edit" data-id="${t.id}">Modifier</button></div></div>`}).join("")+`<button class="wide" data-a="new">+ Nouvelle séance type</button>`;
 }
-const newEx=()=>({id:uid(),name:"",kg:"",sets:"4",reps:"8",rest:"90",link:false});
+const newEx=()=>({id:uid(),name:"",plan:Array.from({length:4},()=>({kg:"",reps:"8"})),rest:"90",link:false});
+/* anciennes séances types : une seule charge pour toutes les séries */
+const planOf=e=>e.plan||Array.from({length:Math.min(20,Math.max(1,Math.round(num(e.sets))))},()=>({kg:e.kg,reps:e.reps}));
+const asText=plan=>plan.map(x=>({kg:String(x.kg??""),reps:String(x.reps??"")}));
+const asNum=plan=>plan.map(x=>({kg:num(x.kg),reps:num(x.reps)}));
+/* tableau d'une ligne par série ; where = "tpl" (séance type) ou "next" (consigne) */
+function planEditor(plan,where,i){
+  return plan.map((x,j)=>`<div class="planline"><span class="num">${j+1}</span>${[["kg","kg","decimal"],["reps","reps","numeric"]].map(([k,l,m])=>`<label>${l}<input id="${where}${i}-${j}-${k}" inputmode="${m}" data-f="plan" data-w="${where}" data-i="${i}" data-j="${j}" data-k="${k}" value="${esc(x[k])}"></label>`).join("")}<button data-a="rmplan" data-w="${where}" data-i="${i}" data-j="${j}" aria-label="Retirer la série ${j+1}" ${plan.length>1?"":"disabled"}>✕</button></div>`).join("")+
+  `<div class="row" style="margin-top:8px"><button class="small" data-a="addplan" data-w="${where}" data-i="${i}" ${plan.length<20?"":"disabled"}>+ Série</button><button class="small" data-a="copyplan" data-w="${where}" data-i="${i}">Copier la série 1 partout</button></div>`;
+}
+const planAt=d=>d.w==="tpl"?editing.t.ex[d.i].plan:S.active.ex[d.i].next.plan;
+const planChanged=d=>{if(d.w==="next")persist();render()};
 function viewEditor(){
   const t=editing.t;
   return`<h1>${editing.isNew?"Nouvelle séance":"Modifier la séance"}</h1>
   <div class="card"><label>Nom de la séance<input id="tname" data-f="tname" value="${esc(t.name)}" placeholder="Pectoraux / triceps"></label></div>`+
   t.ex.map((e,i)=>`<div class="card"><div class="row"><label class="grow">Exercice ${i+1}<input id="n${e.id}" data-f="ex" data-i="${i}" data-k="name" value="${esc(e.name)}" placeholder="Développé couché" list="names"></label></div>
-  <div class="grid4" style="margin-top:8px">${[["kg","Charge kg","decimal"],["sets","Séries","numeric"],["reps","Reps","numeric"],["rest","Repos s","numeric"]].map(([k,l,m])=>`<label>${l}<input id="${k}${e.id}" inputmode="${m}" data-f="ex" data-i="${i}" data-k="${k}" value="${esc(e[k])}"></label>`).join("")}</div>
+  <h3>Séries</h3>${planEditor(e.plan,"tpl",i)}
+  <label style="margin-top:10px">Repos entre les séries, en secondes<input id="rest${e.id}" inputmode="numeric" data-f="ex" data-i="${i}" data-k="rest" value="${esc(e.rest)}"></label>
   ${i<t.ex.length-1?`<div class="row" style="margin-top:10px"><span class="grow">Superset avec le suivant</span><div class="seg" style="width:120px"><button data-a="link" data-i="${i}" data-v="0" aria-pressed="${!e.link}">Non</button><button data-a="link" data-i="${i}" data-v="1" aria-pressed="${!!e.link}">Oui</button></div></div>`:""}
   <div class="row" style="margin-top:10px"><button class="small" data-a="up" data-i="${i}" ${i?"":"disabled"}>Monter</button><span class="grow"></span><button class="small danger" data-a="rmex" data-i="${i}">Retirer</button></div></div>`).join("")+
   `<datalist id="names">${[...allNames().values()].map(n=>`<option value="${esc(n)}">`).join("")}</datalist>
@@ -164,7 +179,7 @@ function saveTpl(){
   t.name=t.name.trim();t.ex=t.ex.filter(e=>e.name.trim());
   if(!t.name||!t.ex.length){render();$("#err").textContent="Donne un nom à la séance et au moins à un exercice.";return}
   const old=S.templates.find(x=>x.id===t.id);
-  t.ex.forEach(e=>{e.name=e.name.trim();const o=old&&old.ex.find(x=>x.id===e.id);if(o&&["kg","sets","reps"].some(k=>o[k]!==e[k]))delete S.goals[e.id]});
+  t.ex.forEach(e=>{e.name=e.name.trim();const g=S.goals[e.id];if(g&&e.orig!==JSON.stringify(asNum(e.plan)))g.sets=asNum(e.plan);delete e.orig;delete e.kg;delete e.sets;delete e.reps});
   t.ex[t.ex.length-1].link=false;
   old?S.templates[S.templates.indexOf(old)]=t:S.templates.push(t);
   editing=null;touchMain();render();scrollTo(0,0);
@@ -178,8 +193,8 @@ function lastPerf(name){
 function start(t){
   S.active={id:uid(),tplId:t.id,name:t.name,date:Date.now(),ex:t.ex.map(e=>{
     const g=S.goals[e.id];
-    const plan=g?g.sets:Array.from({length:Math.min(20,Math.max(1,Math.round(num(e.sets))))},()=>({kg:num(e.kg),reps:num(e.reps)}));
-    return{exId:e.id,name:e.name,rest:num(e.rest),link:!!e.link,note:g?.note||"",hasGoal:!!g,sets:plan.map(p=>newSet(p.kg,p.reps)),tech:null,next:{mode:"same",kg:"",sets:"",reps:"",note:""}};
+    const plan=g?g.sets:asNum(planOf(e));
+    return{exId:e.id,name:e.name,rest:num(e.rest),link:!!e.link,note:g?.note||"",hasGoal:!!g,sets:plan.map(p=>newSet(p.kg,p.reps)),tech:null,next:{mode:"same",plan:null,note:""}};
   })};
   persist();wake();render();scrollTo(0,0);
 }
@@ -217,7 +232,7 @@ function exCard(e,i){
   <div class="marks">${[1,2,3,4,5,6,7,8,9,10].map(v=>`<button data-a="tech" data-i="${i}" data-v="${v}" aria-pressed="${e.tech===v}">${v}</button>`).join("")}</div>
   <h3>Consigne pour la prochaine séance</h3>
   <div class="seg"><button data-a="mode" data-i="${i}" data-v="same" aria-pressed="${n.mode==="same"}">Même chose</button><button data-a="mode" data-i="${i}" data-v="diff" aria-pressed="${n.mode==="diff"}">Différent</button></div>
-  ${n.mode==="diff"?`<div class="grid3" style="margin-top:8px">${[["kg","Charge kg","decimal"],["sets","Séries","numeric"],["reps","Reps","numeric"]].map(([k,l,m])=>`<label>${l}<input id="x${i}${k}" inputmode="${m}" data-f="next" data-i="${i}" data-k="${k}" value="${esc(n[k])}"></label>`).join("")}</div>`:`<p class="mute" style="margin-top:6px">La prochaine fois, tu viseras ce que tu valides aujourd'hui.</p>`}
+  ${n.mode==="diff"&&n.plan?`<p class="mute" style="margin-top:8px">Règle chaque série pour la prochaine fois.</p>${planEditor(n.plan,"next",i)}`:`<p class="mute" style="margin-top:6px">La prochaine fois, tu viseras ce que tu valides aujourd'hui.</p>`}
   <label style="margin-top:8px">Précisions (facultatif)<textarea id="x${i}note" rows="2" data-f="next" data-i="${i}" data-k="note" placeholder="Descente plus lente, prise plus serrée…">${esc(n.note)}</textarea></label></div>`;
 }
 function groups(list){
@@ -245,10 +260,7 @@ function finish(){
       const n=e.next,note=n.note.trim();
       rec.ex.push({exId:e.exId,name:e.name,tech:e.tech,note,sets});
       let plan=sets.map(s=>({kg:s.kg,reps:s.reps}));
-      if(n.mode==="diff"){
-        const count=Math.min(20,Math.round(num(n.sets))||e.sets.length);
-        plan=Array.from({length:count},(_,j)=>{const b=plan[Math.min(j,plan.length-1)];return{kg:n.kg.trim()!==""?num(n.kg):b.kg,reps:num(n.reps)||b.reps}});
-      }
+      if(n.mode==="diff"&&n.plan)plan=asNum(n.plan);
       S.goals[e.exId]={sets:plan,note};
     });
     S.sessions[rec.id]=rec;S.pend.s[rec.id]=true;S.active=null;S.timer=null;
@@ -350,7 +362,7 @@ function drawCharts(){
 
 /* ---------- Sauvegarde ---------- */
 function viewSettings(){
-  return`<h1>Sauvegarde</h1><div class="card"><p id="sync" role="status">${syncText()}</p></div>
+  return`<h1>Sauvegarde</h1><p class="mute" style="margin-bottom:10px">Version 2</p><div class="card"><p id="sync" role="status">${syncText()}</p></div>
   <div class="card"><h2>Exporter</h2><p class="mute" style="margin:4px 0 10px">Choisis « Enregistrer dans Fichiers », puis iCloud Drive. Le fichier complet permet de tout restaurer. Le tableau CSV s'ouvre dans Excel ou Numbers.</p>
   <button class="primary wide" data-a="exp">Exporter la sauvegarde complète</button><button class="wide" style="margin-top:8px" data-a="csv">Exporter l'historique en CSV</button></div>
   <div class="card"><h2>Restaurer</h2><p class="mute" style="margin:4px 0 10px">Les séances du fichier s'ajoutent à celles déjà présentes.</p><input type="file" id="imp" data-f="imp" accept=".json,application/json" aria-label="Fichier de sauvegarde"></div><p class="mute" id="msg" role="status"></p>`;
@@ -392,7 +404,12 @@ const A={
   new:()=>{editing={isNew:true,t:{id:uid(),name:"",ex:[newEx()]}};render();scrollTo(0,0)},
   demo:()=>{const m=(name,kg,sets,reps,rest,link=false)=>({id:uid(),name,kg,sets,reps,rest,link});
     S.templates.push({id:uid(),name:"Exemple : haut du corps",ex:[m("Développé couché","60","4","8","120"),m("Curl biceps haltères","12","3","10","60",true),m("Extension triceps poulie","25","3","12","90")]});touchMain();render()},
-  edit:d=>{editing={isNew:false,t:clone(S.templates.find(t=>t.id===d.id))};render();scrollTo(0,0)},
+  edit:d=>{const t=clone(S.templates.find(t=>t.id===d.id));
+    t.ex.forEach(e=>{e.plan=asText(S.goals[e.id]?.sets||planOf(e));e.orig=JSON.stringify(asNum(e.plan))});
+    editing={isNew:false,t};render();scrollTo(0,0)},
+  addplan:d=>{const x=planAt(d);x.push({...x[x.length-1]});planChanged(d)},
+  rmplan:d=>{planAt(d).splice(+d.j,1);planChanged(d)},
+  copyplan:d=>{const x=planAt(d);x.forEach((_,j)=>x[j]={...x[0]});planChanged(d)},
   addex:()=>{editing.t.ex.push(newEx());render()},
   rmex:d=>{editing.t.ex.splice(+d.i,1);render()},
   up:d=>{const x=editing.t.ex,i=+d.i;[x[i-1],x[i]]=[x[i],x[i-1]];render()},
@@ -414,7 +431,7 @@ const A={
   addset:d=>{const x=S.active.ex[d.i].sets,l=x[x.length-1];x.push(newSet(num(l.kg),num(l.reps)));redraw()},
   rmset:d=>{const x=S.active.ex[d.i].sets;const drop=()=>{x.pop();redraw()};x.at(-1).done?ask("Retirer une série validée ?","",[{label:"Retirer",cls:"danger",run:drop}]):drop()},
   tech:d=>{const e=S.active.ex[d.i];e.tech=e.tech===+d.v?null:+d.v;redraw()},
-  mode:d=>{S.active.ex[d.i].next.mode=d.v;redraw()},
+  mode:d=>{const e=S.active.ex[d.i];e.next.mode=d.v;if(d.v==="diff"&&!e.next.plan)e.next.plan=asText(e.sets);redraw()},
   finish,
   abort:()=>ask("Abandonner la séance ?","Rien de cette séance ne sera enregistré.",[{label:"Abandonner",cls:"danger",run:()=>{S.active=null;S.timer=null;persist();render()}}]),
   t:d=>{if(S.timer){S.timer.end=Math.max(Date.now(),S.timer.end)+d.v*1000;S.timer.rang=false;persist();tick()}},
@@ -436,6 +453,7 @@ document.addEventListener("input",e=>{
   else if(d.f==="ex")editing.t.ex[d.i][d.k]=el.value;
   else if(d.f==="set"){S.active.ex[d.i].sets[d.j][d.k]=el.value;persist()}
   else if(d.f==="drop"){S.active.ex[d.i].sets[d.j].drops[d.n][d.k]=el.value;persist()}
+  else if(d.f==="plan"){planAt(d)[d.j][d.k]=el.value;if(d.w==="next")persist()}
   else if(d.f==="next"){S.active.ex[d.i].next[d.k]=el.value;persist()}
 });
 document.addEventListener("change",e=>{
