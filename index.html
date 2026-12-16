@@ -89,6 +89,11 @@ summary{cursor:pointer;color:var(--blue);padding:8px 0;font-size:14px}
 .chip[aria-pressed="true"]{background:var(--blue);color:var(--on-blue)}
 .libitem{display:flex;gap:10px;align-items:center;padding:10px 14px;margin-bottom:8px}
 .libitem>div{flex:1;min-width:0}
+.pgrp{margin-bottom:8px}
+.phead{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:50px;margin-bottom:6px;background:var(--card);font-size:15px;letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
+.phead .chev{color:var(--ink);font-size:14px}
+.pgrp .libitem{margin-left:10px}
+.pgrp .pitem{margin-left:10px;width:calc(100% - 10px)}
 .pitem{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;margin-bottom:8px;background:var(--card);min-height:58px;gap:2px;justify-content:center}
 #sheet{position:fixed;inset:0;z-index:15;background:var(--bg);overflow-y:auto;padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
 #sheet .wrap{max-width:560px;margin:0 auto}
@@ -153,7 +158,7 @@ const syncText=()=>!storageOK?"Impossible d'enregistrer sur cet appareil. Export
 const backupDue=()=>Object.values(S.sessions).some(x=>x.date>(S.lastExport||0))&&Date.now()-(S.lastExport||Math.min(...Object.values(S.sessions).map(x=>x.date)))>14*864e5;
 
 /* ---------- Navigation ---------- */
-let tab="seances",editing=null,openHist=null,progEx=null,range=0,xe=null,picker=null,ptab="ex",mrange=7,mgroup=null;
+let tab="seances",editing=null,openHist=null,progEx=null,range=0,xe=null,picker=null,ptab="ex",mrange=7,mgroup=null,libOpen=new Set();
 const TABS=[["seances","Séances"],["exercices","Exercices"],["historique","Historique"],["progres","Progrès"],["reglages","Sauvegarde"]];
 function render(){
   $("#nav").innerHTML=TABS.map(([k,l])=>`<button data-a="tab" data-k="${k}" ${tab===k?'aria-current="page"':""}>${l}${k==="seances"&&S.active?" ●":""}</button>`).join("");
@@ -470,11 +475,11 @@ const byName=(a,b)=>a.name.localeCompare(b.name,"fr");
 function viewLib(){
   if(xe&&xe.from==="lib")return`<h1>${xe.id?"Modifier l'exercice":"Nouvel exercice"}</h1><div class="card">${xeForm()}</div>`;
   const list=S.lib.slice().sort(byName),todo=list.filter(x=>!x.main);
-  const sect=(title,items)=>items.length?`<h3>${esc(title)}</h3>`+items.map(x=>`<div class="card libitem"><div><b>${esc(x.name)}</b><p class="mute">${x.sec.length?"Secondaires : "+esc(x.sec.join(", ")):"Aucun groupe secondaire"}</p></div><button class="small" data-a="xedit" data-id="${x.id}">Modifier</button></div>`).join(""):"";
+  const sect=(key,title,items)=>{if(!items.length)return"";const open=libOpen.has(key);return`<div class="pgrp"><button class="phead" data-a="lgrp" data-g="${key}" aria-expanded="${open}"><span>${esc(title)} <span style="font-weight:400">(${items.length})</span></span><span class="chev" aria-hidden="true">${open?"▼":"▶"}</span></button>${open?items.map(x=>`<div class="card libitem"><div><b>${esc(x.name)}</b><p class="mute">${x.sec.length?"Secondaires : "+esc(x.sec.join(", ")):"Aucun groupe secondaire"}</p></div><button class="small" data-a="xedit" data-id="${x.id}">Modifier</button></div>`).join(""):""}</div>`};
   return`<h1>Exercices</h1><button class="primary wide" style="margin-bottom:12px" data-a="xnew" data-from="lib">+ Nouvel exercice</button>`+
   (!list.length?`<div class="card"><p>Ta bibliothèque est vide. Crée un exercice ici, ou directement en ajoutant un exercice à une séance type.</p></div>`:"")+
   (todo.length?`<div class="goal"><p>${todo.length} ${plural(todo.length,"exercice")} sans groupe musculaire. Ils sont comptés « Non classé » dans les graphiques par muscle.</p></div>`:"")+
-  sect("À classer",todo)+GROUPS.map(g=>sect(g,list.filter(x=>x.main===g))).join("");
+  sect("?","À classer",todo)+GROUPS.map(g=>sect(g,g,list.filter(x=>x.main===g))).join("");
 }
 function xeForm(){
   const d=xe.draft;
@@ -514,7 +519,11 @@ function pickList(){
   const q=norm(picker.q),items=S.lib.filter(x=>!q||norm(x.name).includes(q)).sort(byName);
   if(!items.length)return`<p class="mute">Aucun exercice ne correspond. Crée-le avec le bouton ci-dessus.</p>`;
   const used=new Set(editing.t.ex.map(e=>norm(e.name)));
-  return items.map(x=>`<button class="pitem" data-a="pick" data-id="${x.id}"><b>${esc(x.name)}</b><span class="mute">${x.main?esc(groupLine(x)):"Sans groupe musculaire"}${used.has(norm(x.name))?" · déjà dans la séance":""}</span></button>`).join("");
+  return[...GROUPS,"?"].map(g=>{
+    const its=items.filter(x=>g==="?"?!x.main:x.main===g);
+    if(!its.length)return"";
+    const open=!!q||picker.open.has(g);
+    return`<div class="pgrp"><button class="phead" data-a="pgrp" data-g="${g}" aria-expanded="${open}"><span>${g==="?"?"À classer":esc(g)} <span style="font-weight:400">(${its.length})</span></span><span class="chev" aria-hidden="true">${open?"▼":"▶"}</span></button>${open?its.map(x=>`<button class="pitem" data-a="pick" data-id="${x.id}"><b>${esc(x.name)}</b><span class="mute">${x.sec.length?"Secondaires : "+esc(x.sec.join(", ")):"Aucun groupe secondaire"}${used.has(norm(x.name))?" · déjà dans la séance":""}</span></button>`).join(""):""}</div>`}).join("");
 }
 function renderSheet(){
   const sh=$("#sheet");
@@ -536,7 +545,7 @@ function pickEx(name){
 
 /* ---------- Sauvegarde ---------- */
 function viewSettings(){
-  return`<h1>Sauvegarde</h1><p class="mute" style="margin-bottom:10px">Version 3</p><div class="card"><p id="sync" role="status">${syncText()}</p></div>
+  return`<h1>Sauvegarde</h1><p class="mute" style="margin-bottom:10px">Version 3.2</p><div class="card"><p id="sync" role="status">${syncText()}</p></div>
   <div class="card"><h2>Exporter</h2><p class="mute" style="margin:4px 0 10px">Choisis « Enregistrer dans Fichiers », puis iCloud Drive. Le fichier complet permet de tout restaurer. Le tableau CSV s'ouvre dans Excel ou Numbers.</p>
   <button class="primary wide" data-a="exp">Exporter la sauvegarde complète</button><button class="wide" style="margin-top:8px" data-a="csv">Exporter l'historique en CSV</button></div>
   <div class="card"><h2>Restaurer</h2><p class="mute" style="margin:4px 0 10px">Les séances du fichier s'ajoutent à celles déjà présentes.</p><input type="file" id="imp" data-f="imp" accept=".json,application/json" aria-label="Fichier de sauvegarde"></div><p class="mute" id="msg" role="status"></p>`;
@@ -594,7 +603,9 @@ const A={
   addplan:d=>{const x=planAt(d);x.push({...x[x.length-1]});planChanged(d)},
   rmplan:d=>{planAt(d).splice(+d.j,1);planChanged(d)},
   copyplan:d=>{const x=planAt(d);x.forEach((_,j)=>x[j]={...x[0]});planChanged(d)},
-  addex:()=>{picker={q:""};render()},
+  addex:()=>{picker={q:"",open:new Set()};render()},
+  lgrp:d=>{libOpen.has(d.g)?libOpen.delete(d.g):libOpen.add(d.g);render()},
+  pgrp:d=>{picker.open.has(d.g)?picker.open.delete(d.g):picker.open.add(d.g);$("#plist").innerHTML=pickList()},
   rmex:d=>{editing.t.ex.splice(+d.i,1);render()},
   up:d=>{const x=editing.t.ex,i=+d.i;[x[i-1],x[i]]=[x[i],x[i-1]];render()},
   link:d=>{editing.t.ex[d.i].link=d.v==="1";render()},
